@@ -1,0 +1,5 @@
+pyinstaller -F -w --name 程序监控守护进程 --hidden-import=pystray._win32 unity_monitor.py
+
+-F：单文件 exe；
+-w：无控制台窗口（后台运行，仅显示托盘图标）；
+--hidden-import=pystray._win32：解决 pystray 打包后运行报错问题。
