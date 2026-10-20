@@ -9,13 +9,51 @@ import configparser
 from datetime import datetime, timedelta
 import pystray
 from PIL import Image, ImageDraw
+import winreg
 
 # Windows API 常量定义
 USER32 = ctypes.WinDLL('user32', use_last_error=True)
 SW_SHOWNORMAL = 1
 
+# 开机启动注册表配置（当前用户，无需管理员权限）
+AUTOSTART_REG_KEY = r"Software\Microsoft\Windows\CurrentVersion\Run"
+AUTOSTART_VALUE_NAME = "程序监控守护进程"
+
 # 全局变量：控制监控循环
 is_running = True
+
+
+def _get_autostart_command():
+    """获取开机启动命令（打包后指向EXE，脚本模式指向 python + 脚本）"""
+    if getattr(sys, 'frozen', False):
+        return f'"{sys.executable}"'
+    return f'"{sys.executable}" "{os.path.abspath(__file__)}"'
+
+
+def is_autostart_enabled():
+    """检查开机启动是否已启用"""
+    try:
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, AUTOSTART_REG_KEY, 0, winreg.KEY_READ) as key:
+            value, _ = winreg.QueryValueEx(key, AUTOSTART_VALUE_NAME)
+            return value == _get_autostart_command()
+    except OSError:
+        return False
+
+
+def set_autostart(enable):
+    """启用/禁用开机启动，返回是否操作成功"""
+    try:
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, AUTOSTART_REG_KEY, 0, winreg.KEY_SET_VALUE) as key:
+            if enable:
+                winreg.SetValueEx(key, AUTOSTART_VALUE_NAME, 0, winreg.REG_SZ, _get_autostart_command())
+            else:
+                try:
+                    winreg.DeleteValue(key, AUTOSTART_VALUE_NAME)
+                except FileNotFoundError:
+                    pass
+        return True
+    except OSError:
+        return False
 
 class UnityAppMonitor:
     def __init__(self):
@@ -26,9 +64,14 @@ class UnityAppMonitor:
         self.current_dir = os.path.dirname(os.path.abspath(sys.executable) if getattr(sys, 'frozen', False) else __file__)
         self.log_base_dir = os.path.join(self.current_dir, "ProcessDaemon_Log")
         os.makedirs(self.log_base_dir, exist_ok=True)
+        self.config_path = os.path.join(self.current_dir, "monitor_config.ini")
         
         # 第二步：读取配置文件（此时log已初始化，可正常输出）
         self.config = self._load_config()
+        
+        # 监听开关（托盘菜单可随时开启/关闭）
+        self.monitoring_enabled = threading.Event()
+        self.monitoring_enabled.set()
         
         # 第三步：加载配置参数
         self.app_path = self._get_config_path('APP_PATH')  # 从配置文件获取目标程序路径
@@ -48,7 +91,7 @@ class UnityAppMonitor:
 
     def _load_config(self):
         """加载/初始化配置文件"""
-        config_path = os.path.join(self.current_dir, "monitor_config.ini")
+        config_path = self.config_path
         config = configparser.ConfigParser()
         
         # 如果配置文件不存在，创建默认配置
@@ -295,6 +338,11 @@ class UnityAppMonitor:
         # 监控循环
         while is_running:
             try:
+                # 监听关闭时暂停检测（程序本身不受影响）
+                if not self.monitoring_enabled.is_set():
+                    time.sleep(1)
+                    continue
+
                 # 每分钟状态报告
                 current_time = time.time()
                 if current_time - self.last_report_time >= self.status_report_interval:
@@ -325,8 +373,8 @@ class UnityAppMonitor:
         self._report_status()
 
 # 系统托盘相关函数
-def create_tray_icon():
-    """创建系统托盘图标"""
+def create_tray_icon(monitor):
+    """创建系统托盘图标（右键菜单：配置文件、监听开关、开机启动、退出）"""
     # 创建简单的图标（绿色圆形，无需外部文件）
     def create_image(width, height, color1, color2):
         image = Image.new('RGB', (width, height), color1)
@@ -334,24 +382,59 @@ def create_tray_icon():
         draw.ellipse((1, 1, width-2, height-2), fill=color2)
         return image
 
+    # 打开配置文件
+    def on_open_config(icon, item):
+        try:
+            if not os.path.exists(monitor.config_path):
+                monitor._load_config()  # 配置文件缺失时重新生成默认配置
+            os.startfile(monitor.config_path)
+            monitor._log(f"打开配置文件: {monitor.config_path}")
+        except Exception as e:
+            monitor._log(f"打开配置文件失败: {str(e)}")
+
+    # 切换监听状态
+    def on_toggle_monitor(icon, item):
+        if monitor.monitoring_enabled.is_set():
+            monitor.monitoring_enabled.clear()
+            monitor._log("监听已关闭，暂停崩溃守护")
+        else:
+            monitor.monitoring_enabled.set()
+            monitor.last_report_time = time.time()
+            monitor._log("监听已开启，恢复崩溃守护")
+
+    # 切换开机启动
+    def on_toggle_autostart(icon, item):
+        if is_autostart_enabled():
+            ok = set_autostart(False)
+            monitor._log("已关闭开机启动" if ok else "关闭开机启动失败")
+        else:
+            ok = set_autostart(True)
+            monitor._log("已开启开机启动" if ok else "开启开机启动失败")
+
     # 退出函数
     def on_exit(icon, item):
         global is_running
         is_running = False
+        monitor._log("用户通过托盘菜单退出")
         icon.stop()
-        sys.exit(0)
 
     # 创建图标
     image = create_image(64, 64, 'white', 'green')
-    
-    # 创建菜单
+
+    # 创建菜单（监听/开机启动为勾选项）
     menu = pystray.Menu(
+        pystray.MenuItem('打开配置文件', on_open_config),
+        pystray.MenuItem('监听', on_toggle_monitor,
+                         checked=lambda item: monitor.monitoring_enabled.is_set()),
+        pystray.MenuItem('开机启动', on_toggle_autostart,
+                         checked=lambda item: is_autostart_enabled()),
+        pystray.Menu.SEPARATOR,
         pystray.MenuItem('退出', on_exit)
     )
-    
+
     # 创建系统托盘图标
     icon = pystray.Icon("程序监控守护进程", image, "程序监控守护进程", menu)
-    
+
     # 启动托盘图标（后台运行）
     icon.run()
 
@@ -380,7 +463,7 @@ def main():
     monitor_thread.start()
     
     # 启动系统托盘（主线程）
-    create_tray_icon()
+    create_tray_icon(monitor)
 
 if __name__ == "__main__":
     # 启动主程序

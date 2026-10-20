@@ -1,0 +1,37 @@
+# ===== 日志文件 =====
+*.log
+ProcessDaemon_Log/
+
+# ===== Python 缓存 =====
+__pycache__/
+*.py[cod]
+*.pyo
+*.pyd
+*.egg-info/
+.pytest_cache/
+
+# ===== 虚拟环境 =====
+.venv/
+venv/
+env/
+.env
+
+# ===== PyInstaller 构建产物 =====
+build/
+dist/
+*.manifest
+
+# ===== 自动生成的配置文件（首次运行时自动创建） =====
+monitor_config.ini
+
+# ===== IDE / 编辑器 =====
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+
+# ===== 系统文件 =====
+Thumbs.db
+Desktop.ini
+.DS_Store
