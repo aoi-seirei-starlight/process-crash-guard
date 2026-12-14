@@ -23,6 +23,7 @@ dist/
 
 # ===== 自动生成的配置文件（首次运行时自动创建） =====
 monitor_config.ini
+monitor_password.ini
 
 # ===== IDE / 编辑器 =====
 .vscode/

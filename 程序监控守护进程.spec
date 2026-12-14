@@ -5,7 +5,7 @@ a = Analysis(
     ['unity_monitor.py'],
     pathex=[],
     binaries=[],
-    datas=[],
+    datas=[('LOGO.png', '.')],
     hiddenimports=['pystray._win32'],
     hookspath=[],
     hooksconfig={},
@@ -35,4 +35,5 @@ exe = EXE(
     target_arch=None,
     codesign_identity=None,
     entitlements_file=None,
+    icon='LOGO.ico',
 )
